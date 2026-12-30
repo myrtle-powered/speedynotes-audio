@@ -5,7 +5,8 @@
   record.py join            move everything recorded into en/ and update en.json
 """
 import sys,os,json,re,subprocess,hashlib,glob,shutil,time,unicodedata
-SITE='https://www.speedynotes.in'
+# Blogger's own public feed of the blog. The feed at www.speedynotes.in is behind Cloudflare, which turns GitHub's machines away.
+FEED='https://www.blogger.com/feeds/6255401563157961933/posts/default?redirect=false&alt=json&max-results=150&start-index='
 # pages that are not guides to listen to: lists, exam papers, exercises, legal pages, full texts
 SKIP=re.compile(r'syllabus|privacy policy|disclaimer|terms and cond|answer key|\bsem(ester)?\b|^\s*study guide|- study guide|multiple choice|mcq|quiz|exercise|spot the error|letter writing|dialogue writing|ugc net|about us|contact|- text\s*$',re.I)
 LONGEST=20000
@@ -24,11 +25,11 @@ def load(f,d):return json.load(open(f)) if os.path.exists(f) else d
 def plan():
     o=[];i=1
     while True:
-        r=subprocess.run(['curl','-sSf','--retry','4',f'{SITE}/feeds/posts/default?alt=json&max-results=150&start-index={i}'],capture_output=True,text=True)
+        r=subprocess.run(['curl','-sSfL','--retry','4',FEED+str(i)],capture_output=True,text=True)
         if r.returncode:sys.exit('Could not read the site: '+r.stderr)
         e=json.loads(r.stdout)['feed'].get('entry',[])
         if not e:break
-        for x in e:o.append({'u':[l['href'] for l in x['link'] if l['rel']=='alternate'][0].split('.in',1)[1],'t':x['title']['$t'],'c':x['content']['$t']})
+        for x in e:o.append({'u':'/'+[l['href'] for l in x['link'] if l['rel']=='alternate'][0].split('/',3)[3],'t':x['title']['$t'],'c':x['content']['$t']})
         i+=len(e)
     json.dump(o,open('posts.json','w'));subprocess.run(['node','tools/walk.mjs'],check=True)
     I=load('en.json',{});todo=[]
