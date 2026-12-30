@@ -1,0 +1,77 @@
+# Once a day: record the English reading of new or changed guides on speedynotes.in.
+# To stop it: Actions tab > Record guides > the ... menu > Disable workflow.
+name: Record guides
+on:
+  schedule:
+    - cron: '30 21 * * *' # 3:00 at night in India
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/record.yml', 'tools/**']
+permissions:
+  contents: read
+concurrency:
+  group: record
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      shards: ${{ steps.p.outputs.shards }}
+      of: ${{ steps.p.outputs.of }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm install --no-save --no-audit --no-fund jsdom@26
+      - id: p
+        run: python3 tools/record.py plan
+      - uses: actions/upload-artifact@v4
+        with: { name: todo, path: todo.json }
+  record:
+    needs: plan
+    if: needs.plan.outputs.of > 0
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: tools }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: pip install -q kokoro-onnx==0.7.0 soundfile && (command -v ffmpeg || (sudo apt-get update -q && sudo apt-get install -qy ffmpeg))
+      - uses: actions/cache@v4
+        with: { path: model, key: kokoro-1 }
+      - run: |
+          mkdir -p model
+          for f in onnx/model.onnx voices/af_heart.bin; do
+            [ -s model/$(basename $f) ] || curl -sSfL --retry 8 --retry-all-errors --retry-delay 20 -o model/$(basename $f) https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/$f
+          done
+      - uses: actions/download-artifact@v4
+        with: { name: todo }
+      - run: python3 tools/record.py run ${{ matrix.shard }} ${{ needs.plan.outputs.of }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'rec-${{ matrix.shard }}', path: out, if-no-files-found: ignore, retention-days: 5 }
+  publish:
+    needs: [plan, record]
+    if: always() && needs.plan.outputs.of > 0
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { pattern: 'rec-*', path: out, merge-multiple: true }
+      - run: |
+          python3 tools/record.py join
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add en en.json
+          git diff --cached --quiet && exit 0
+          git commit -qm 'Add English recordings'
+          git pull -q --rebase && git push -q
+      - name: Ask GitHub Pages to publish
+        run: |
+          curl -sSf -X POST -H "Authorization: Bearer ${{ github.token }}" -H 'Accept: application/vnd.github+json' https://api.github.com/repos/${{ github.repository }}/pages/builds

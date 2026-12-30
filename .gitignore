@@ -1,0 +1,9 @@
+node_modules/
+posts.json
+blocks.json
+todo.json
+out/
+model/
+v.npz
+t.wav
+__pycache__/
