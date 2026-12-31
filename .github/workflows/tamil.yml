@@ -1,0 +1,83 @@
+# Records the Tamil reading of every script in tamil/scripts/ that has no recording yet.
+# To stop it: Actions tab > Record Tamil > the ... menu > Disable workflow.
+name: Record Tamil
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/tamil.yml', 'tamil/**']
+permissions:
+  contents: read
+concurrency:
+  group: tamil
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      shards: ${{ steps.p.outputs.shards }}
+      of: ${{ steps.p.outputs.of }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: p
+        run: python3 tamil/record.py plan
+      - uses: actions/upload-artifact@v4
+        with: { name: tamil-todo, path: todo.json }
+      - if: steps.p.outputs.of > 0
+        id: c
+        uses: actions/cache@v4
+        with: { path: model, key: tamil-1 }
+      - if: steps.p.outputs.of > 0 && steps.c.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p model/voice model/ear
+          get() { curl -sSfL --retry 10 --retry-all-errors --retry-delay 20 -o "$2" "https://huggingface.co/$1"; }
+          for f in text_encoder.onnx decoder_decode.onnx decoder_prefill.onnx dac_decoder.onnx tokenizer.json description_tokenizer.json; do get OpenVoiceOS-Model-Exports/parlertts-multi-indic-unicode/resolve/main/$f model/voice/$f; done
+          for f in config.json generation_config.json preprocessor_config.json tokenizer_config.json vocab.json merges.txt normalizer.json added_tokens.json special_tokens_map.json pytorch_model.bin; do get vasista22/whisper-tamil-small/resolve/main/$f model/ear/$f; done
+  record:
+    needs: plan
+    if: needs.plan.outputs.of > 0
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: tamil }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: |
+          pip install -q torch==2.16.0 --index-url https://download.pytorch.org/whl/cpu || pip install -q torch==2.16.0
+          pip install -q phoonnx==15.3.5a2 transformers==5.27.1 tokenizers==0.23.3 soundfile soxr
+          command -v ffmpeg || (sudo apt-get update -q && sudo apt-get install -qy ffmpeg)
+      - uses: actions/cache/restore@v4
+        with: { path: model, key: tamil-1, fail-on-cache-miss: true }
+      - uses: actions/download-artifact@v4
+        with: { name: tamil-todo }
+      - run: python3 tamil/record.py run ${{ matrix.shard }} ${{ needs.plan.outputs.of }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'tamil-${{ matrix.shard }}', path: out, if-no-files-found: ignore, retention-days: 14 }
+  publish:
+    needs: [plan, record]
+    if: always() && needs.plan.outputs.of > 0
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { pattern: 'tamil-[0-9]*', path: out, merge-multiple: true }
+      - run: |
+          python3 tamil/record.py join
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add index.json *.mp3 *.json
+          git reset -q todo.json 2>/dev/null || true
+          git diff --cached --quiet && exit 0
+          git commit -qm 'Add Tamil recordings'
+          git pull -q --rebase && git push -q
+      - name: Ask GitHub Pages to publish
+        run: |
+          curl -sSf -X POST -H "Authorization: Bearer ${{ github.token }}" -H 'Accept: application/vnd.github+json' https://api.github.com/repos/${{ github.repository }}/pages/builds
