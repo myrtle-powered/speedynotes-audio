@@ -18,6 +18,7 @@ jobs:
       of: ${{ steps.p.outputs.of }}
     steps:
       - uses: actions/checkout@v4
+        with: { ref: main }
       - id: p
         run: python3 tamil/record.py plan
       - uses: actions/upload-artifact@v4
@@ -43,12 +44,12 @@ jobs:
         shard: ${{ fromJSON(needs.plan.outputs.shards) }}
     steps:
       - uses: actions/checkout@v4
-        with: { sparse-checkout: tamil }
+        with: { ref: main, sparse-checkout: tamil }
       - uses: actions/setup-python@v5
         with: { python-version: '3.12' }
       - run: |
           pip install -q torch==2.16.0 --index-url https://download.pytorch.org/whl/cpu || pip install -q torch==2.16.0
-          pip install -q phoonnx==15.3.5a2 transformers==5.27.1 tokenizers==0.23.3 soundfile soxr
+          pip install -q phoonnx==15.3.5a2 transformers==5.27.1 tokenizers==0.23.3 soundfile soxr praat-parselmouth
           command -v ffmpeg || (sudo apt-get update -q && sudo apt-get install -qy ffmpeg)
       - uses: actions/cache/restore@v4
         with: { path: model, key: tamil-1, fail-on-cache-miss: true }
@@ -67,6 +68,7 @@ jobs:
       pages: write
     steps:
       - uses: actions/checkout@v4
+        with: { ref: main }
       - uses: actions/download-artifact@v4
         with: { pattern: 'tamil-[0-9]*', path: out, merge-multiple: true }
       - run: |
